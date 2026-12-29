@@ -1,0 +1,28 @@
+namespace vamp_auth
+
+// Fictional fixtures created for this suite. The TOTP seed and timestamps are RFC 6238 Appendix B.
+priv const DIGEST: str = r#"$2b$10$EAuihjCmg11tFlPdQrF/OeiJ4zoIkXkYmmr3nR5mrr1ek.tGY/Efa"#
+priv const BACKUP: str = r#"$2b$10$81G9KJEjdUTwhjrIia5ppOAyVPmtZlYZ70olDZRZKW8MEXetdl5Py"#
+priv const SEED: str = "12345678901234567890"
+
+test "Botan checks bcrypt records without accepting truncation, NUL or invalid encodings" {
+    provide { Botan } {
+        assert matches_digest("fictional-example-only", DIGEST)
+        assert matches_digest("fictional-example-only", DIGEST.replace(r#"$2b$"#, r#"$2a$"#))
+        assert !matches_digest("wrong", DIGEST)
+        assert !matches_digest("fictional-example-only\x00ignored", DIGEST)
+        assert !matches_digest("fictional-example-only", "malformed")
+        assert !matches_digest("$SEED$SEED$SEED$SEED", DIGEST)
+    }
+}
+
+test "Botan checks six-digit TOTP with zero drift and preserves leading zeroes" {
+    provide { Botan } {
+        assert totp_matches(SEED, "005924", 1_234_567_890)
+        assert totp_matches(SEED, "081804", 1_111_111_109)
+        assert !totp_matches(SEED, "005924", 1_234_567_920)
+        assert !totp_matches(SEED, "81804", 1_111_111_109)
+        assert !totp_matches(SEED, "00592x", 1_234_567_890)
+        assert !totp_matches("short", "005924", 1_234_567_890)
+    }
+}

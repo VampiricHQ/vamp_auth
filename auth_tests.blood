@@ -1,0 +1,116 @@
+namespace vamp_auth
+
+priv fn demo() -> Account {
+    let seed: Vec<u8> = []
+    for i in 0..SEED.len() { seed.push(SEED.byte(i)) }
+    Account { id: 7, revision: 3, confirmed: true, active: true, password_digest: DIGEST,
+              enrolled: true, totp_key: seed, backup_digests: [BACKUP] }
+}
+
+priv layer Fixture(account: Account, budget: bool): Directory {
+    let step: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let backup_used: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+    fn allow(_subject: str, _phase: Phase) -> bool { budget }
+    fn lookup(subject: str) -> Option<Account> { if subject == "member" { .Some(account.clone()) } else { .None } }
+    fn dummy_digest() -> str { DIGEST.clone() }
+    fn current(id: u64) -> Option<Account> { if id == account.id { .Some(account.clone()) } else { .None } }
+    fn claim_step(id: u64, revision: u64, counter: u64) -> bool {
+        let previous = step.load(.Acquire)
+        id == account.id && revision == account.revision && previous < counter &&
+            step.compare_exchange(previous, counter, .AcqRel, .Acquire).1
+    }
+    fn claim_backup(id: u64, revision: u64, digest: str) -> bool {
+        id == account.id && revision == account.revision && digest == BACKUP && !backup_used.swap(true, .AcqRel)
+    }
+}
+
+priv const NOW: u64 = 1_111_111_109
+
+test "missing accounts, incorrect password, unconfirmed, locked and disabled accounts are denied" {
+    provide { Botan, Fixture(demo(), true) } {
+        assert start("unknown", "fictional-example-only", "browser", NOW) is .None
+        assert start("member", "incorrect", "browser", NOW) is .None
+        assert start("member", "fictional-example-only", "", NOW) is .None
+    }
+    let account = demo()
+    account.locked = true
+    provide { Botan, Fixture(account.clone(), true) } {
+        assert start("member", "fictional-example-only", "browser", NOW) is .None
+    }
+    account.locked = false
+    account.confirmed = false
+    provide { Botan, Fixture(account.clone(), true) } {
+        assert start("member", "fictional-example-only", "browser", NOW) is .None
+    }
+    account.confirmed = true
+    account.active = false
+    provide { Botan, Fixture(account.clone(), true) } {
+        assert start("member", "fictional-example-only", "browser", NOW) is .None
+    }
+}
+
+test "pending sign in has no authority and needs a fresh bound factor" {
+    provide { Botan, Fixture(demo(), true) } {
+        let pending = start("member", "fictional-example-only", "browser", NOW) ?? fail std.NotFound {}
+        assert pending.needs_mfa()
+        assert finish(pending, "other", .Totp("081804"), NOW) is .None
+        assert finish(pending, "browser", .Totp("081804"), NOW - 1) is .None
+        assert finish(pending, "browser", .Backup("example-recovery-42"), NOW + 600) is .None
+        assert finish(pending, "browser", .None, NOW) is .None
+        assert finish(pending, "browser", .Totp("000000"), NOW) is .None
+        let grant = finish(pending, "browser", .Totp("081804"), NOW) ?? fail std.NotFound {}
+        assert active_actor(grant) == .Some(7)
+        assert grant.mfa_verified()
+        assert finish(pending, "browser", .Totp("081804"), NOW) is .None
+    }
+}
+
+test "backup codes require the first factor and atomic acceptance" {
+    provide { Botan, Fixture(demo(), true) } {
+        let pending = start("member", "fictional-example-only", "one", NOW) ?? fail std.NotFound {}
+        assert finish(pending, "one", .Backup("incorrect"), NOW) is .None
+        assert finish(pending, "one", .Backup("example-recovery-42"), NOW) is .Some(_)
+        let next = start("member", "fictional-example-only", "two", NOW) ?? fail std.NotFound {}
+        assert finish(next, "two", .Backup("example-recovery-42"), NOW) is .None
+    }
+}
+
+test "rate limits and account revision changes apply at both boundaries" {
+    let pending = provide { Botan, Fixture(demo(), true) } {
+        start("member", "fictional-example-only", "browser", NOW) ?? fail std.NotFound {}
+    }
+    provide { Botan, Fixture(demo(), false) } {
+        assert start("member", "fictional-example-only", "browser", NOW) is .None
+        assert finish(pending, "browser", .Totp("081804"), NOW) is .None
+    }
+    let grant = provide { Botan, Fixture(demo(), true) } {
+        finish(pending, "browser", .Totp("081804"), NOW) ?? fail std.NotFound {}
+    }
+    let changed = demo()
+    changed.revision = 4
+    provide { Botan, Fixture(changed, true) } {
+        assert finish(pending, "browser", .Totp("081804"), NOW) is .None
+        assert active_actor(grant) is .None
+    }
+}
+
+test "unenrolled accounts need explicit password-only policy and enrolled accounts cannot downgrade" {
+    let account = demo()
+    account.enrolled = false
+    account.totp_key = []
+    account.backup_digests = []
+    provide { Botan, Fixture(account.clone(), true) } {
+        assert start("member", "fictional-example-only", "browser", NOW) is .None
+    }
+    account.require_mfa = false
+    provide { Botan, Fixture(account.clone(), true) } {
+        let pending = start("member", "fictional-example-only", "browser", NOW) ?? fail std.NotFound {}
+        assert !pending.needs_mfa()
+        let grant = finish(pending, "browser", .None, NOW) ?? fail std.NotFound {}
+        assert !grant.mfa_verified() && active_actor(grant) == .Some(7)
+    }
+    account.enrolled = true
+    provide { Botan, Fixture(account, true) } {
+        assert start("member", "fictional-example-only", "browser", NOW) is .None
+    }
+}

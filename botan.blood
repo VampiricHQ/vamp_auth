@@ -1,0 +1,41 @@
+namespace vamp_auth
+
+/// Narrow bindings for the Botan 3 C API. Import explicitly at the application boundary.
+pub extern service Botan {
+    fn bcrypt(@ptr password: [u8], @ptr digest: [u8]) -> i32 = "botan_bcrypt_is_valid"
+    fn open(mut out: TotpHandle, key: [u8], algorithm: std.ffi.CStr,
+            digits: std.ffi.CSize, period: std.ffi.CSize) -> i32 = "botan_totp_init"
+    fn check(handle: TotpHandle, code: u32, seconds: u64, drift: std.ffi.CSize) -> i32 = "botan_totp_check"
+    fn close(handle: TotpHandle) -> i32 = "botan_totp_destroy"
+}
+
+priv fn terminated(value: str) -> Vec<u8> {
+    let result: Vec<u8> = []
+    for i in 0..value.len() { result.push(value.byte(i)) }
+    result.push(0)
+    result
+}
+
+priv fn matches_digest(value: str, digest: str) -> bool needs { Botan } {
+    if value.is_empty() || value.len() > 72 || value.contains("\x00") || digest.len() != 60 ||
+        digest.contains("\x00") || !(digest.starts_with(r#"$2a$"#) || digest.starts_with(r#"$2b$"#) ||
+        digest.starts_with(r#"$2y$"#)) { return false }
+    if !std.text.is_ascii_digit(digest.byte(4)) || !std.text.is_ascii_digit(digest.byte(5)) { return false }
+    let cost = digest[4..6].parse_u64() ?? return false
+    if cost < 10 || cost > 14 { return false }
+    Botan.bcrypt(terminated(value), terminated(digest)) == 0
+}
+
+priv fn totp_matches(key: [u8], code: str, now_s: u64) -> bool needs { Botan } {
+    if key.len() < 16 || key.len() > 128 || code.len() != 6 { return false }
+    for i in 0..code.len() { if !std.text.is_ascii_digit(code.byte(i)) { return false } }
+    let value = std.num.parse_u32(code) ?? return false
+    let out = TotpHandle { raw: 0 }
+    if Botan.open(mut out, key, c"SHA-1", std.ffi.CSize.from_u64(6), std.ffi.CSize.from_u64(30)) != 0 ||
+        out.raw == 0 { return false }
+    let accepted = Botan.check(out, value, now_s, std.ffi.CSize.from_u64(0)) == 0
+    Botan.close(out) == 0 && accepted
+}
+
+@repr(transparent)
+pub struct TotpHandle { priv raw: u64 }

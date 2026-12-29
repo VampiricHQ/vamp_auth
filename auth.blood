@@ -1,0 +1,104 @@
+namespace vamp_auth
+
+/// Trusted, server-side record. Increment revision on reset, revocation or policy changes.
+pub struct Account {
+    pub id: u64
+    pub revision: u64
+    pub password_digest: str
+    pub active: bool = false
+    pub confirmed: bool = false
+    pub locked: bool = false
+    pub require_mfa: bool = true
+    pub enrolled: bool = false
+    pub totp_key: Vec<u8> = []
+    pub backup_digests: Vec<str> = []
+}
+
+@derive(Copy)
+pub enum Phase { Password, SecondFactor }
+
+/// Claims must be atomic, durable across workers and conditional on account state and revision.
+pub service Directory {
+    fn allow(subject: str, phase: Phase) -> bool
+    fn lookup(subject: str) -> Option<Account>
+    fn dummy_digest() -> str
+    fn current(id: u64) -> Option<Account>
+    fn claim_step(id: u64, revision: u64, counter: u64) -> bool
+    fn claim_backup(id: u64, revision: u64, digest: str) -> bool
+}
+
+pub enum Factor { None, Totp(str), Backup(str) }
+
+/// Store only on the server, keyed to one anonymous session. Remove on completion.
+pub struct Pending {
+    priv id: u64
+    priv revision: u64
+    priv subject: str
+    priv binding: str
+    priv issued_s: u64
+    priv enrolled: bool
+}
+
+pub fn Pending.needs_mfa(pending: Pending) -> bool { pending.enrolled }
+
+@derive(Copy)
+pub struct Grant {
+    priv id: u64
+    priv revision: u64
+    priv verified: bool
+}
+
+pub fn Grant.mfa_verified(grant: Grant) -> bool { grant.verified }
+
+priv fn eligible(account: Account) -> bool {
+    if account.id == 0 || account.revision == 0 || !account.active || !account.confirmed || account.locked { return false }
+    if account.enrolled {
+        return account.totp_key.len() >= 16 && account.totp_key.len() <= 128 && account.backup_digests.len() <= 12
+    }
+    !account.require_mfa && account.totp_key.is_empty() && account.backup_digests.is_empty()
+}
+
+/// Use a trusted Unix clock and a fresh unpredictable server session binding.
+pub fn start(subject: str, password: str, binding: str, now_s: u64) -> Option<Pending> needs { Directory, Botan } {
+    if subject.is_empty() || subject.len() > 254 || binding.is_empty() || binding.len() > 512 ||
+        now_s == 0 || !Directory.allow(subject, .Password) { return .None }
+    let record = Directory.lookup(subject)
+    let digest = if record is .Some(account) { account.password_digest.clone() } else { Directory.dummy_digest() }
+    if !matches_digest(password, digest) { return .None }
+    let account = record ?? return .None
+    if !eligible(account) { return .None }
+    .Some(Pending { id: account.id, revision: account.revision, subject: subject.clone(),
+                    binding: binding.clone(), issued_s: now_s, enrolled: account.enrolled })
+}
+
+priv fn claim_factor(account: Account, factor: Factor, now_s: u64) -> bool needs { Directory, Botan } {
+    match factor {
+        .None => !account.enrolled && !account.require_mfa,
+        .Totp(code) => account.enrolled && totp_matches(account.totp_key, code, now_s) &&
+            Directory.claim_step(account.id, account.revision, now_s / 30),
+        .Backup(code) => {
+            if !account.enrolled { return false }
+            for digest in account.backup_digests {
+                if matches_digest(code, digest) { return Directory.claim_backup(account.id, account.revision, digest) }
+            }
+            false
+        },
+    }
+}
+
+pub fn finish(pending: Pending, binding: str, factor: Factor, now_s: u64) -> Option<Grant> needs { Directory, Botan } {
+    if binding != pending.binding || now_s < pending.issued_s || now_s - pending.issued_s >= 600 ||
+        !Directory.allow(pending.subject, .SecondFactor) { return .None }
+    let account = Directory.current(pending.id) ?? return .None
+    if account.id != pending.id || account.revision != pending.revision || !eligible(account) ||
+        account.enrolled != pending.enrolled || !claim_factor(account, factor, now_s) { return .None }
+    .Some(Grant { id: pending.id, revision: pending.revision, verified: account.enrolled })
+}
+
+/// Recheck before attaching the grant to a rotated session and on every protected operation.
+pub fn active_actor(grant: Grant) -> Option<u64> needs { Directory } {
+    let account = Directory.current(grant.id) ?? return .None
+    if account.id != grant.id || account.revision != grant.revision ||
+        account.enrolled != grant.verified || !eligible(account) { return .None }
+    .Some(grant.id)
+}
