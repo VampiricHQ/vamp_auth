@@ -114,3 +114,17 @@ test "unenrolled accounts need explicit password-only policy and enrolled accoun
         assert start("member", "fictional-example-only", "browser", NOW) is .None
     }
 }
+
+priv shareable service StaffIdentity { fn active(grant: Grant) -> bool }
+
+priv layer StaffIdentity.Current: StaffIdentity needs { Directory } {
+    fn active(grant: Grant) -> bool { grant.mfa_verified() && active_actor(grant) is .Some(_) }
+}
+
+test "a shareable web identity layer can revalidate the grant on worker requests" {
+    provide { Botan, Fixture(demo(), true), StaffIdentity.Current } {
+        let pending = start("member", "fictional-example-only", "browser", NOW) ?? fail std.NotFound {}
+        let grant = finish(pending, "browser", .Totp("081804"), NOW) ?? fail std.NotFound {}
+        assert StaffIdentity.active(grant)
+    }
+}

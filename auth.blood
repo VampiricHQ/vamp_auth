@@ -18,7 +18,7 @@ pub struct Account {
 pub enum Phase { Password, SecondFactor }
 
 /// Claims must be atomic, durable across workers and conditional on account state and revision.
-pub service Directory {
+pub shareable service Directory {
     fn allow(subject: str, phase: Phase) -> bool
     fn lookup(subject: str) -> Option<Account>
     fn dummy_digest() -> str

@@ -1,12 +1,12 @@
 namespace vamp_auth
 
 /// Narrow bindings for the Botan 3 C API. Import explicitly at the application boundary.
-pub extern service Botan {
-    fn bcrypt(@ptr password: [u8], @ptr digest: [u8]) -> i32 = "botan_bcrypt_is_valid"
-    fn open(mut out: TotpHandle, key: [u8], algorithm: std.ffi.CStr,
+pub shareable extern service Botan {
+    priv fn bcrypt(@ptr password: [u8], @ptr digest: [u8]) -> i32 = "botan_bcrypt_is_valid"
+    priv fn open(mut out: TotpHandle, key: [u8], algorithm: std.ffi.CStr,
             digits: std.ffi.CSize, period: std.ffi.CSize) -> i32 = "botan_totp_init"
-    fn check(handle: TotpHandle, code: u32, seconds: u64, drift: std.ffi.CSize) -> i32 = "botan_totp_check"
-    fn close(handle: TotpHandle) -> i32 = "botan_totp_destroy"
+    priv fn check(handle: TotpHandle, code: u32, seconds: u64, drift: std.ffi.CSize) -> i32 = "botan_totp_check"
+    priv fn close(handle: TotpHandle) -> i32 = "botan_totp_destroy"
 }
 
 priv fn terminated(value: str) -> Vec<u8> {

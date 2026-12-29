@@ -7,7 +7,7 @@ A Blood 0.0.24 sign-in extension for Vampiric apps moving existing bcrypt accoun
 Install Botan 3 including its linker files on a native host. The package requests no Blood runtime capabilities. Native code runs outside that capability boundary. Review the four symbols in [package.blood](package.blood) before granting FFI access.
 
 ```sh
-blood pkg add github:maplepreneur/vamp_auth@v0.0.1 --allow-ffi
+blood pkg add github:maplepreneur/vamp_auth@v0.0.2 --allow-ffi
 blood check
 blood test --engine native
 ```
@@ -32,6 +32,7 @@ For two steps, store the opaque Pending value server-side against a fresh anonym
 Resolve `vamp_auth.active_actor(grant)` before rotating the session and on every protected operation. Retain the grant on the server. Revoke access if the lookup fails. Check `grant.mfa_verified()` for staff operations even when the site allows password-only access elsewhere. The host still enforces session expiry, CSRF, secure cookies and record permissions.
 
 ## Implement Directory
+The Directory service is shareable so the same provider can support Vampiric identity checks on parallel workers. Use thread-safe state and database operations. Each Botan verification creates its own temporary TOTP handle.
 
 - Rate-limit both phases in `allow` using trusted tenant and request context and a bounded shared account budget. Normalize the account identifier consistently before calling start. Avoid logging any proof, binding or account record.
 - Return the matching record from `lookup` and reload by ID in `current`. Supply a valid unrelated bcrypt hash at the same cost in `dummy_digest` for missing accounts. Use positive IDs and revisions. Explicitly set active and confirmed. Locked accounts fail. Every reset, revocation, MFA re-enrollment or security policy change must advance the revision, including disabling then re-enabling access.
