@@ -7,7 +7,7 @@ A Blood 0.0.24 sign-in extension for Vampiric apps moving existing bcrypt accoun
 Install Botan 3 including its linker files on a native host. The package requests no Blood runtime capabilities. Native code runs outside that capability boundary. Review the four symbols in [package.blood](package.blood) before granting FFI access.
 
 ```sh
-blood pkg add github:maplepreneur/vamp_auth@v0.0.2 --allow-ffi
+blood pkg add github:VampiricHQ/vamp_auth@v0.0.2 --allow-ffi
 blood check
 blood test --engine native
 ```
