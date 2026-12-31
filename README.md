@@ -4,6 +4,8 @@ A Blood 0.0.24 sign-in extension for Vampiric apps moving existing bcrypt accoun
 
 ## Install
 
+The CLI skips the [local setup](https://github.com/VampiricHQ/web/blob/main/CONTRIBUTING.md#extension-setup) prompt because [setup.blood](setup.blood) declares no tasks. Supply the app’s `Directory` implementation before enabling sign-in.
+
 Install Botan 3 including its linker files on a native host. The package requests no Blood runtime capabilities. Native code runs outside that capability boundary. Review the four symbols in [package.blood](package.blood) before granting FFI access.
 
 ```sh

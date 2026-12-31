@@ -1,0 +1,5 @@
+namespace vamp_auth.setup
+
+pub const SUMMARY: str = ""
+
+// The host supplies Botan and the app implements Directory.
